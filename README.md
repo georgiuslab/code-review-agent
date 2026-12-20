@@ -48,6 +48,10 @@ Utility-based მიდგომა კი ზედმეტია, რად�
 |---|---|---|---|
 | `list_files` | ლისტავს საქაღალდეში არსებულ ფაილებსა და საქაღალდეებს | `path` | ჩანაწერების სია ან ERROR |
 | `read_file` | კითხულობს ტექსტურ ფაილს | `path`, `max_chars` | ფაილის ტექსტი ან ERROR |
+| `security_scan` | ეძებს უსაფრთხოების სისუსტეებს (hardcoded secrets, eval/exec, shell/SQL injection, unsafe deserialization, გამორთული TLS, სუსტი hash, debug, XSS) | `path` | ანგარიში სიმძიმის მიხედვით (`ფაილი:ხაზი`, წესი, გამოსწორება) |
+| `find_sensitive_files` | ეძებს ფაილებს, რომლებიც repo-ში არ უნდა იყოს (`.env`, private key, keystore) და ამოწმებს `.gitignore`-ს | — | ფაილების სია და `.gitignore`-ის სტატუსი |
+
+> `security_scan` pattern-ზე დაფუძნებულია, ამიტომ შედეგები მინიშნებაა და არა დასტური; აგენტი `read_file`-ით ამოწმებს მათ.
 
 ## გაშვება
 
@@ -70,5 +74,6 @@ Utility-based მიდგომა კი ზედმეტია, რად�
    print(agent.run("რა სტრუქტურა აქვს ამ პროექტს და რა ტექნოლოგიებს იყენებს?"))
    ```
 
-გამოყენებული მოდელი: `Qwen/Qwen2.5-3B-Instruct` (Hugging Face, ლოკალურად გაშვებული).
+გამოყენებული მოდელი: `Qwen/Qwen2.5-Coder-7B-Instruct`, 4-bit კვანტიზაციით (`bitsandbytes`), Hugging Face-დან ლოკალურად გაშვებული.
+უსაფრთხოების მიმოხილვისთვის ჰკითხეთ, მაგ.: `agent.run("შეამოწმე ამ პროექტის უსაფრთხოება: სად აქვს სისუსტეები და რა უნდა გაუმჯობესდეს?")`
 Framework: `smolagents`.
