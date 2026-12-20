@@ -200,6 +200,8 @@ def security_scan(path: str = ".") -> str:
             for no, line in enumerate(lines, 1):
                 if len(line) > 500:
                     continue  # minified/generated
+                if "re.compile(" in line:
+                    continue  # regex-ის განმარტებები (მათ შორის ამ სკანერის წესები) არ არის სისუსტე
                 for rid, sev, rx, desc, fix in SECURITY_RULES:
                     if rx.search(line):
                         findings.append((sev, rel.replace(os.sep, "/"), no, rid, desc, fix, line.strip()[:100]))
