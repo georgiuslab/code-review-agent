@@ -1,70 +1,10 @@
 import os
-import re
+import subprocess
 from smolagents import tool
 
-REPO_ROOT = os.path.abspath(os.environ.get("REPO_ROOT", "."))
 SKIP = {".git", "node_modules", "target", "__pycache__", ".idea", ".venv", "venv", "dist", "build"}
-MAX_FILE_BYTES = 500_000  # ამაზე დიდ ფაილებს სკანერი გამოტოვებს
-MAX_FINDINGS = 40         # 7B მოდელის კონტექსტი არ გადაივსოს
-
-# (id, სიმძიმე, regex, აღწერა, რეკომენდაცია)
-SECURITY_RULES = [
-    ("HARDCODED_SECRET", "HIGH",
-     re.compile(r"""(?i)\b(password|passwd|pwd|secret|api[_-]?key|token|auth)\b\s*[:=]\s*["'][^"'\s]{6,}["']"""),
-     "Possible hardcoded credential",
-     "Move secrets to environment variables or a secrets manager."),
-    ("PRIVATE_KEY", "HIGH",
-     re.compile(r"-----BEGIN (RSA |EC |DSA |OPENSSH )?PRIVATE KEY-----"),
-     "Private key committed to the repository",
-     "Remove it, rotate the key and add it to .gitignore."),
-    ("AWS_KEY", "HIGH",
-     re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
-     "AWS access key id",
-     "Revoke the key and use IAM roles / env variables."),
-    ("EVAL_EXEC", "HIGH",
-     re.compile(r"\b(eval|exec)\s*\("),
-     "Dynamic code execution (eval/exec)",
-     "Avoid eval/exec on any input; use ast.literal_eval or explicit parsing."),
-    ("SHELL_INJECTION", "HIGH",
-     re.compile(r"(shell\s*=\s*True|os\.system\s*\(|Runtime\.getRuntime\(\)\.exec)"),
-     "Command execution that may allow shell injection",
-     "Pass arguments as a list without a shell and validate input."),
-    ("SQL_INJECTION", "HIGH",
-     re.compile(r"""(?i)(execute|query)\s*\(\s*(f["']|["'][^"']*(select|insert|update|delete)[^"']*["']\s*(\+|%)|.*\.format\()"""),
-     "SQL built via string concatenation/formatting",
-     "Use parameterized queries / prepared statements."),
-    ("UNSAFE_DESERIALIZATION", "HIGH",
-     re.compile(r"(pickle\.loads?\(|marshal\.loads?\(|yaml\.load\((?!.*SafeLoader)|ObjectInputStream)"),
-     "Unsafe deserialization",
-     "Use json or yaml.safe_load; never deserialize untrusted data."),
-    ("TLS_VERIFY_OFF", "MEDIUM",
-     re.compile(r"(verify\s*=\s*False|rejectUnauthorized\s*:\s*false|InsecureSkipVerify)"),
-     "TLS certificate verification disabled",
-     "Keep certificate verification enabled."),
-    ("WEAK_HASH", "MEDIUM",
-     re.compile(r"(?i)(hashlib\.(md5|sha1)\(|MessageDigest\.getInstance\(\s*[\"'](MD5|SHA-?1)[\"'])"),
-     "Weak hash algorithm (MD5/SHA-1)",
-     "Use SHA-256+ (or bcrypt/argon2 for passwords)."),
-    ("DEBUG_ON", "MEDIUM",
-     re.compile(r"(?i)(debug\s*=\s*True|app\.run\(.*debug\s*=\s*True)"),
-     "Debug mode enabled",
-     "Disable debug mode in production."),
-    ("XSS_SINK", "MEDIUM",
-     re.compile(r"(\.innerHTML\s*=|dangerouslySetInnerHTML|document\.write\()"),
-     "Possible XSS sink",
-     "Escape/sanitize user input or use textContent."),
-    ("INSECURE_RANDOM", "LOW",
-     re.compile(r"\brandom\.(random|randint|choice)\(.*(token|password|secret|key)", re.I),
-     "Non-cryptographic random used for a secret",
-     "Use the secrets module / SecureRandom."),
-    ("HTTP_URL", "LOW",
-     re.compile(r"""["']http://(?!localhost|127\.0\.0\.1|0\.0\.0\.0)[^"']+["']"""),
-     "Plain HTTP URL",
-     "Prefer HTTPS."),
-]
 
 SENSITIVE_NAMES = {
-    ".env": "environment file, usually contains secrets",
     "id_rsa": "SSH private key",
     "id_ed25519": "SSH private key",
     "credentials.json": "credentials file",
@@ -73,12 +13,10 @@ SENSITIVE_NAMES = {
     ".pypirc": "may contain upload tokens",
 }
 SENSITIVE_EXT = {".pem": "certificate/key", ".key": "private key", ".p12": "keystore", ".pfx": "keystore", ".jks": "keystore"}
-CODE_EXT = {".py", ".js", ".ts", ".jsx", ".tsx", ".java", ".kt", ".go", ".rb", ".php", ".cs", ".c", ".cpp",
-            ".rs", ".sh", ".yml", ".yaml", ".json", ".xml", ".properties", ".env", ".html", ".sql", ".gradle"}
 
 
 def _root() -> str:
-    return os.path.abspath(os.environ.get("REPO_ROOT", REPO_ROOT))
+    return os.path.abspath(os.environ.get("REPO_ROOT", "."))
 
 
 def _safe(path: str) -> str:
@@ -107,7 +45,6 @@ def _not_found(path: str) -> str:
 
 
 def _walk(full: str):
-    """Yields (absolute_path, path_relative_to_repo) for all non-skipped files."""
     root = _root()
     if os.path.isfile(full):
         yield full, os.path.relpath(full, root)
@@ -170,52 +107,30 @@ def read_file(path: str, max_chars: int = 3000) -> str:
 
 @tool
 def security_scan(path: str = ".") -> str:
-    """Scans source/config files for common security weaknesses (hardcoded secrets, eval/exec,
-    shell and SQL injection patterns, unsafe deserialization, disabled TLS verification,
-    weak hashes, debug mode, XSS sinks). Pattern-based, so results are leads to verify, not proof.
+    """Scans source and config files for security weaknesses and hardcoded secrets with Semgrep.
+    Supports many languages (Python, Java, JavaScript, TypeScript, Go, PHP, C# and others).
 
     Args:
-        path: File or directory relative to the repository root to scan ('.' for the whole repo).
+        path: File or directory relative to the repository root ('.' for the whole repo).
 
     Returns:
-        A report sorted by severity (HIGH, MEDIUM, LOW) with 'file:line [RULE] description - fix'
-        per finding and a summary, or a string starting with 'ERROR'.
+        Semgrep findings with file, line, rule and explanation, or a string starting with 'ERROR'.
     """
     try:
         full = _safe(path or ".")
         if not os.path.exists(full):
             return _not_found(path)
-        findings, scanned = [], 0
-        for abs_p, rel in _walk(full):
-            if os.path.splitext(abs_p)[1].lower() not in CODE_EXT and os.path.basename(abs_p) != ".env":
-                continue
-            if os.path.getsize(abs_p) > MAX_FILE_BYTES:
-                continue
-            try:
-                with open(abs_p, encoding="utf-8") as f:
-                    lines = f.read().splitlines()
-            except (UnicodeDecodeError, OSError):
-                continue
-            scanned += 1
-            for no, line in enumerate(lines, 1):
-                if len(line) > 500:
-                    continue  # minified/generated
-                if "re.compile(" in line:
-                    continue  # regex-ის განმარტებები (მათ შორის ამ სკანერის წესები) არ არის სისუსტე
-                for rid, sev, rx, desc, fix in SECURITY_RULES:
-                    if rx.search(line):
-                        findings.append((sev, rel.replace(os.sep, "/"), no, rid, desc, fix, line.strip()[:100]))
-        if not findings:
-            return f"No pattern-based security issues found in {scanned} scanned files (this does not prove the code is secure)."
-        order = {"HIGH": 0, "MEDIUM": 1, "LOW": 2}
-        findings.sort(key=lambda f: (order[f[0]], f[1], f[2]))
-        counts = {s: sum(1 for f in findings if f[0] == s) for s in order}
-        out = [f"Scanned {scanned} files. Findings: HIGH={counts['HIGH']}, MEDIUM={counts['MEDIUM']}, LOW={counts['LOW']}"]
-        for sev, rel, no, rid, desc, fix, code in findings[:MAX_FINDINGS]:
-            out.append(f"{sev} {rel}:{no} [{rid}] {desc} -> {fix}\n    code: {code}")
-        if len(findings) > MAX_FINDINGS:
-            out.append(f"... {len(findings) - MAX_FINDINGS} more findings omitted; scan a subfolder to see them.")
-        return "\n".join(out)
+        result = subprocess.run(
+            ["semgrep", "scan", "--config", "p/security-audit", "--config", "p/secrets",
+             "--metrics=off", "--disable-version-check", "."
+             if full == _root() else os.path.relpath(full, _root())],
+            cwd=_root(), capture_output=True, text=True, timeout=300,
+        )
+        if result.returncode != 0:
+            return f"ERROR: Semgrep failed: {result.stderr[-2000:]}"
+        if not result.stdout.strip():
+            return f"Semgrep reported no findings.\n{result.stderr[-1000:]}"
+        return result.stdout[:8000]
     except Exception as e:
         return f"ERROR: {e}"
 
