@@ -3,6 +3,7 @@ import subprocess
 from smolagents import tool
 
 SKIP = {".git", "node_modules", "target", "__pycache__", ".idea", ".venv", "venv", "dist", "build"}
+MAX_LISTED = 300
 
 SENSITIVE_NAMES = {
     "id_rsa": "SSH private key",
@@ -27,21 +28,8 @@ def _safe(path: str) -> str:
     return full
 
 
-def _entries(full: str) -> str:
-    entries = sorted(e for e in os.listdir(full) if e not in SKIP)
-    if not entries:
-        return "Directory is empty."
-    return "\n".join(
-        e + "/" if os.path.isdir(os.path.join(full, e)) else e
-        for e in entries
-    )
-
-
 def _not_found(path: str) -> str:
-    return (
-        f"ERROR: '{path}' does not exist in the repository. "
-        f"Use only real paths. Files in the repository root:\n{_entries(_root())}"
-    )
+    return f"ERROR: '{path}' does not exist in the repository. Use only paths returned by list_files('.')."
 
 
 def _walk(full: str):
@@ -58,19 +46,26 @@ def _walk(full: str):
 
 @tool
 def list_files(path: str = ".") -> str:
-    """Lists files and folders inside a directory of the repository (folders end with '/').
+    """Lists ALL files under a directory of the repository, including every subfolder.
+    One call returns the whole tree, so never write your own recursive function.
 
     Args:
         path: Directory relative to the repository root, e.g. '.' or 'src'.
 
     Returns:
-        One entry per line, or a string starting with 'ERROR' if the path is invalid.
+        One file path (relative to the repository root) per line, or a string starting with 'ERROR'.
     """
     try:
         full = _safe(path or ".")
         if not os.path.isdir(full):
             return _not_found(path)
-        return _entries(full)
+        files = sorted(rel.replace(os.sep, "/") for _, rel in _walk(full))
+        if not files:
+            return "Directory is empty."
+        if len(files) > MAX_LISTED:
+            files = files[:MAX_LISTED] + [f"... {len(files) - MAX_LISTED} more files; list a subfolder to see them."]
+        print("\n".join(files), flush=True)
+        return "\n".join(files)
     except Exception as e:
         return f"ERROR: {e}"
 
@@ -87,6 +82,7 @@ def read_file(path: str, max_chars: int = 3000) -> str:
         The file text (truncated with a note if longer), or a string starting with 'ERROR'.
     """
     try:
+        print(f"read_file: {path}", flush=True)
         max_chars = max_chars if isinstance(max_chars, int) and max_chars > 0 else 3000
         full = _safe(path)
         if not os.path.isfile(full):
@@ -120,6 +116,7 @@ def security_scan(path: str = ".") -> str:
         full = _safe(path or ".")
         if not os.path.exists(full):
             return _not_found(path)
+        print(f"security_scan: {path}", flush=True)
         result = subprocess.run(
             ["semgrep", "scan", "--config", "p/security-audit", "--config", "p/secrets",
              "--metrics=off", "--disable-version-check", "."
@@ -145,6 +142,7 @@ def find_sensitive_files() -> str:
     """
     try:
         root = _root()
+        print("find_sensitive_files", flush=True)
         hits = []
         for abs_p, rel in _walk(root):
             name = os.path.basename(abs_p)

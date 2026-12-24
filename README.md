@@ -46,7 +46,7 @@ Utility-based მიდგომა კი ზედმეტია, რად�
 
 | tool | აღწერა | პარამეტრები | აბრუნებს |
 |---|---|---|---|
-| `list_files` | ლისტავს საქაღალდეში არსებულ ფაილებსა და საქაღალდეებს | `path` | ჩანაწერების სია ან ERROR |
+| `list_files` | ლისტავს საქაღალდის ყველა ფაილს, ქვესაქაღალდეების ჩათვლით | `path` | ჩანაწერების სია ან ERROR |
 | `read_file` | კითხულობს ტექსტურ ფაილს | `path`, `max_chars` | ფაილის ტექსტი ან ERROR |
 | `security_scan` | Semgrep-ით ეძებს უსაფრთხოების სისუსტეებსა და ჩარჩენილ საიდუმლოებს (Python, Java, JS/TS, Go და სხვა) | `path` | Semgrep-ის ანგარიში (ფაილი, ხაზი, წესი, ახსნა) ან ERROR |
 | `find_sensitive_files` | ეძებს ფაილებს, რომლებიც repo-ში არ უნდა იყოს (`.env`, private key, keystore) და ამოწმებს `.gitignore`-ს | — | ფაილების სია და `.gitignore`-ის სტატუსი |
@@ -89,3 +89,30 @@ Bedrock API key (AWS Console → Amazon Bedrock → API keys). გამოძ�
 Framework: `smolagents`.
 
 > ყურადღება: წაკითხული ფაილების შიგთავსი (მათ შორის შემთხვევით ჩაწერილი პაროლები) AWS-ში იგზავნება.
+
+## გაშვება Docker-ით
+
+საჭიროა გაშვებული Docker Desktop და Bedrock API key.
+
+1. დაკლონეთ ეს repo და შედით მის საქაღალდეში:
+   ```powershell
+   git clone https://github.com/georgiuslab/code-review-agent.git
+   cd code-review-agent
+   ```
+2. საქაღალდეში შექმენით `.env` ფაილი და ჩაწერეთ (ბრჭყალების გარეშე):
+   ```
+   AWS_BEARER_TOKEN_BEDROCK=თქვენი_გასაღები
+   AWS_REGION=us-east-1
+   ```
+   `.env` git-სა და Docker image-ში არ ხვდება.
+3. ააგეთ image:
+   ```powershell
+   docker build -t code-review-agent .
+   ```
+4. გაუშვით და მიუთითეთ შესამოწმებელი პროექტის საქაღალდე (მხოლოდ წასაკითხად მიერთდება):
+   ```powershell
+   docker run -it --rm --env-file .env -v "C:\path\to\project:/target:ro" code-review-agent
+   ```
+5. `>`-ის შემდეგ დაწერეთ კითხვა, მაგ. `შეამოწმე ამ პროექტის უსაფრთხოება`. გასასვლელად აკრიფეთ `exit`.
+
+კოდის შეცვლის შემდეგ image თავიდან ააგეთ.

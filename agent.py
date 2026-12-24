@@ -1,8 +1,10 @@
 import os
+import re
 import readline
 from botocore.config import Config
-from smolagents import CodeAgent, AmazonBedrockModel
+from smolagents import CodeAgent, AmazonBedrockModel, LogLevel
 from tools import list_files, read_file, security_scan, find_sensitive_files
+from tools import _root, _walk
 
 
 class BedrockModel(AmazonBedrockModel):
@@ -23,13 +25,38 @@ model = BedrockModel(
     },
 )
 
+FILE_PATTERN = re.compile(
+    r"[\w./-]*\w\.(?:py|java|kt|js|ts|jsx|tsx|yml|yaml|properties|xml|json|gradle|sql|md|toml|ini|conf)(?![\w.]*\w)"
+)
+NOT_FILES = {"node.js", "vue.js", "next.js", "express.js", "nest.js"}
+
+
+def files_exist(final_answer, memory, agent=None):
+    real = ["/" + rel.replace(os.sep, "/") for _, rel in _walk(_root())]
+    missing = sorted(
+        {
+            name
+            for name in FILE_PATTERN.findall(str(final_answer))
+            if name.lower() not in NOT_FILES and not any(path.endswith("/" + name.removeprefix("./")) for path in real)
+        }
+    )
+    if missing:
+        raise ValueError(
+            f"These files do not exist in the repository: {', '.join(missing)}. "
+            "Remove every claim about them and answer again using only real files."
+        )
+    return True
+
+
 INSTRUCTIONS = (
     "You are a code review and security review assistant for a real repository on disk. "
     "Rules:\n"
-    "1. Your first step must be list_files('.') to see the real files.\n"
+    "1. Your first step must be list_files on the folder the user asked about, e.g. list_files('api-gateway'); "
+    "use '.' only if they asked about the whole project. It returns every file under that folder: "
+    "never write recursive functions or loops to explore folders.\n"
     "2. Use only file paths that appeared in tool outputs. Never invent or guess paths.\n"
     "3. To learn about the project, read real files with read_file.\n"
-    "4. For questions about security: call security_scan('.') and find_sensitive_files(), "
+    "4. For questions about security: call security_scan on that same folder and find_sensitive_files(), "
     "then read_file on the files with findings to confirm them. The scanner is "
     "pattern-based, so point out false positives.\n"
     "5. Do not import modules; only call the provided tools.\n"
@@ -44,6 +71,7 @@ agent = CodeAgent(
     model=model,
     max_steps=8,
     instructions=INSTRUCTIONS,
+    final_answer_checks=[files_exist]
 )
 
 if __name__ == "__main__":
