@@ -27,6 +27,8 @@ model = BedrockModel(
 
 FILE_PATTERN = re.compile(
     r"[\w./-]*\w\.(?:py|java|kt|js|ts|jsx|tsx|yml|yaml|properties|xml|json|gradle|sql|md|toml|ini|conf)(?![\w.]*\w)"
+    r"|(?<!\w)\.env(?:\.[\w-]+)+"
+    r"|[\w./-]*\w\.(?:pem|key|p12|pfx|jks)(?![\w.]*\w)"
 )
 NOT_FILES = {"node.js", "vue.js", "next.js", "express.js", "nest.js"}
 
@@ -59,7 +61,9 @@ INSTRUCTIONS = (
     "4. For questions about security: call security_scan on that same folder and find_sensitive_files(), "
     "then read_file on the files with findings to confirm them. The scanner is "
     "pattern-based, so point out false positives.\n"
-    "5. Do not import modules; only call the provided tools.\n"
+    "5. Do not import modules; only call the provided tools. Always print() every tool result, "
+    "and call final_answer only in a later step, after you have read those results. "
+    "Never describe file contents, secrets or frameworks that did not appear in them.\n"
     "6. If a tool returns an ERROR, do not invent content.\n"
     "7. Answer only from tool outputs, in the same language as the user's question. "
     "For a security review include: overall risk level, weaknesses (file:line and why "
